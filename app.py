@@ -15,6 +15,9 @@ import ai_assistant as ai
 import charts
 import engine as E
 import process_calc as P
+import investor as I
+import base64
+import numpy as np
 import report
 from help_text import HELP
 
@@ -37,13 +40,105 @@ OLD_NAMES = {"Muscat area (Madayn industrial city)": "Rusayl Industrial City (Ma
 STEPS = ["1 · Project", "2 · Location", "3 · Materials & utilities", "4 · Costs & money", "5 · Results"]
 FUELS = ["Natural gas", "LPG", "Both natural gas and LPG", "No fuel (electricity only)"]
 
-st.set_page_config(page_title="Oman Plant Feasibility Wizard", page_icon="🏭", layout="wide")
+# Photos of Oman's coast (Wikimedia Commons). To use your own photos, upload photo1.jpg … photo4.jpg
+# next to app.py: they replace these automatically.
+PHOTOS = [
+    ("Al-Qurm_Wetlands.jpg", "Al Qurum beach, Muscat", "Albinfo / Wikimedia Commons"),
+    ("Oman-Muscat-Muttrah-21-Marina.JPG", "Muttrah corniche and port, Muscat", "Ian Sewell / Wikimedia Commons, CC BY 2.5"),
+    ("Khasab_Oman.JPG", "Khasab, Musandam", "Wikimedia Commons"),
+    ("Oman_sea.jpg", "The Sea of Oman", "Wikimedia Commons"),
+]
+
+
+def photo_src(i):
+    i = i % len(PHOTOS)
+    for ext in ("jpg", "jpeg", "png", "webp"):
+        local = find_file(f"photo{i + 1}.{ext}", "photos")
+        if os.path.exists(local):
+            mime = "jpeg" if ext in ("jpg", "jpeg") else ext
+            return f"data:image/{mime};base64," + base64.b64encode(open(local, "rb").read()).decode()
+    return f"https://commons.wikimedia.org/wiki/Special:FilePath/{PHOTOS[i][0]}?width=1600"
+
+st.set_page_config(page_title="Jadwa Oman | جدوى عُمان", page_icon="🏭", layout="wide")
 st.markdown("""
 <style>
-div[data-testid="stMetric"] {background:#f5f8fb;border:1px solid #dde6ee;border-radius:10px;padding:10px 14px;}
-.zone-card {background:#f5f8fb;border-left:5px solid #1f6fb2;border-radius:8px;padding:12px 16px;margin:6px 0 12px 0;}
-.verdict-good {background:#eaf6ee;border-left:6px solid #2e8b57;border-radius:8px;padding:14px 18px;font-size:1.05rem;}
-.verdict-bad {background:#fdeeee;border-left:6px solid #c0392b;border-radius:8px;padding:14px 18px;font-size:1.05rem;}
+@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;800&family=Tajawal:wght@500;800&display=swap');
+:root { --navy:#0f2a3d; --teal:#0f766e; --teal2:#14b8a6; --sand:#f6efe4; --gold:#c8963e; --ink:#1c2b36; }
+html, body, [class*="css"], .stMarkdown, p, label, input, textarea, button { font-family:'Plus Jakarta Sans', sans-serif; }
+.stApp { background:#fbfaf7; }
+#MainMenu, footer, [data-testid="stDecoration"] { visibility:hidden; }
+[data-testid="stHeader"] { background:transparent; }
+.block-container { padding-top:1.2rem; max-width:1400px; }
+h1, h2, h3, h4 { color:var(--navy); font-weight:800; letter-spacing:-0.01em; }
+
+/* sidebar */
+[data-testid="stSidebar"] { background:var(--sand); border-right:1px solid #e7dccb; }
+.side-brand { background:linear-gradient(135deg,var(--navy),var(--teal)); color:#fff; border-radius:14px; padding:16px 16px 14px; margin-bottom:10px; }
+.side-brand .en { font-weight:800; font-size:1.35rem; letter-spacing:0.04em; }
+.side-brand .ar { font-family:'Tajawal',sans-serif; font-weight:800; font-size:1.15rem; color:#f3d9a6; }
+.side-brand .tag { font-size:0.78rem; opacity:0.85; margin-top:4px; }
+
+/* hero */
+.hero { position:relative; overflow:hidden; border-radius:18px; padding:34px 30px; background-size:cover !important;
+        background-position:center !important; margin-bottom:14px; color:#fff;
+        background:linear-gradient(120deg,var(--navy) 0%,#12405a 55%,var(--teal) 100%); }
+.hero:after { content:""; position:absolute; right:-60px; top:-60px; width:260px; height:260px; border-radius:50%;
+              background:radial-gradient(circle, rgba(200,150,62,0.45), rgba(200,150,62,0) 70%); }
+.hero .kicker { font-size:0.78rem; letter-spacing:0.18em; text-transform:uppercase; color:#f3d9a6; font-weight:600; }
+.hero .title { font-size:2rem; font-weight:800; margin:2px 0 10px 0; line-height:1.15; }
+.hero .chip { display:inline-block; background:rgba(255,255,255,0.13); border:1px solid rgba(255,255,255,0.25);
+              border-radius:999px; padding:4px 12px; margin:0 6px 6px 0; font-size:0.85rem; }
+
+/* stepper */
+.stepper { display:flex; align-items:flex-start; margin:4px 0 18px 0; }
+.stepper .st { flex:1; text-align:center; position:relative; }
+.stepper .st:not(:last-child):after { content:""; position:absolute; top:17px; left:calc(50% + 22px); right:calc(-50% + 22px);
+              height:3px; background:#e2d9cb; border-radius:2px; }
+.stepper .st.done:not(:last-child):after { background:var(--teal); }
+.stepper .dot { width:36px; height:36px; border-radius:50%; margin:0 auto 6px; display:flex; align-items:center;
+                justify-content:center; font-weight:800; background:#fff; border:2px solid #d9cfbf; color:#8a7f70; }
+.stepper .done .dot { background:var(--teal); border-color:var(--teal); color:#fff; }
+.stepper .now .dot { background:var(--gold); border-color:var(--gold); color:#fff; box-shadow:0 0 0 5px rgba(200,150,62,0.2); }
+.stepper .lbl { font-size:0.82rem; color:#6b7b86; font-weight:600; }
+.stepper .now .lbl { color:var(--navy); font-weight:800; }
+
+/* widgets */
+.stButton button, .stDownloadButton button { border-radius:10px; font-weight:700; border:1px solid #d9cfbf; }
+.stButton button[kind="primary"] { background:var(--teal); border-color:var(--teal); }
+.stButton button[kind="primary"]:hover { background:var(--navy); border-color:var(--navy); }
+div[data-testid="stMetric"] { background:#fff; border:1px solid #ece4d6; border-left:5px solid var(--teal);
+        border-radius:12px; padding:12px 14px; box-shadow:0 2px 6px rgba(15,42,61,0.05); }
+div[data-testid="stMetricValue"] { color:var(--navy); font-weight:800; }
+.stTabs [data-baseweb="tab-list"] { gap:6px; }
+.stTabs [data-baseweb="tab"] { background:#f1ebe0; border-radius:10px 10px 0 0; padding:8px 14px; font-weight:600; }
+.stTabs [aria-selected="true"] { background:var(--navy) !important; color:#fff !important; }
+[data-testid="stExpander"] { border-radius:12px; border:1px solid #ece4d6; background:#fff; }
+[data-testid="stDataFrame"], [data-testid="stDataEditor"] { border-radius:10px; overflow:hidden; }
+
+.zone-card { background:#fff; border:1px solid #ece4d6; border-left:6px solid var(--gold); border-radius:12px;
+             padding:12px 16px; margin:6px 0 12px 0; }
+.verdict-good { background:linear-gradient(90deg,#e6f5f1,#fff); border-left:7px solid var(--teal); border-radius:14px;
+                padding:16px 20px; font-size:1.05rem; }
+.verdict-warn { background:linear-gradient(90deg,#fdf3e1,#fff); border-left:7px solid var(--gold); border-radius:14px;
+                padding:16px 20px; font-size:1.05rem; }
+.decision { border-radius:18px; padding:20px 24px; color:#fff; margin:4px 0 14px 0; }
+.decision.good { background:linear-gradient(120deg,#0b5e57,#14b8a6); }
+.decision.warn { background:linear-gradient(120deg,#8a5a14,#c8963e); }
+.decision.bad  { background:linear-gradient(120deg,#7b1f1f,#c0392b); }
+.decision .k { font-size:0.8rem; letter-spacing:0.16em; text-transform:uppercase; opacity:0.85; }
+.decision .v { font-size:1.7rem; font-weight:800; margin:4px 0 6px 0; line-height:1.2; }
+.chance { background:#fff; border:1px solid #ece4d6; border-radius:16px; padding:16px; text-align:center; }
+.chance .big { font-size:3rem; font-weight:800; line-height:1; }
+.score-row { display:flex; justify-content:space-between; gap:10px; background:#fff; border:1px solid #ece4d6;
+             border-radius:10px; padding:9px 14px; margin-bottom:6px; }
+.gallery { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin:6px 0 16px 0; }
+.gallery figure { margin:0; position:relative; border-radius:14px; overflow:hidden; height:150px; background:#dfe8ec; }
+.gallery img { width:100%; height:100%; object-fit:cover; display:block; }
+.gallery figcaption { position:absolute; left:0; right:0; bottom:0; padding:18px 10px 8px; color:#fff; font-size:0.82rem;
+                      font-weight:700; background:linear-gradient(0deg,rgba(15,42,61,0.85),rgba(15,42,61,0)); }
+.credit { font-size:0.72rem; color:#8a8f94; margin-top:24px; }
+.verdict-bad { background:linear-gradient(90deg,#fdecea,#fff); border-left:7px solid #c0392b; border-radius:14px;
+               padding:16px 20px; font-size:1.05rem; }
 </style>
 """, unsafe_allow_html=True)
 
@@ -207,6 +302,14 @@ def calc_sensitivity(inp_json, nat, loc, src, metric, labels, rng):
     return sens, sp
 
 
+@st.cache_data(show_spinner=False)
+def calc_investor(inp_json, nat, loc, src, risks_json, n):
+    db = _db(nat, loc, src)
+    p = E.inputs_from_dict(json.loads(inp_json))
+    mc = I.monte_carlo(p, db, pd.read_json(io.StringIO(risks_json)), n)
+    return mc, I.limits(p, db)
+
+
 def inp_json():
     return json.dumps(inp, default=str, sort_keys=True)
 
@@ -215,8 +318,8 @@ def inp_json():
 # Sidebar: start / save / navigate
 # ---------------------------------------------------------------------------
 sb = st.sidebar
-sb.title("🏭 Oman Plant Feasibility")
-sb.caption("Step-by-step feasibility study for any industrial project in Oman")
+sb.markdown("""<div class="side-brand"><div class="en">JADWA OMAN</div><div class="ar">جدوى عُمان</div>
+<div class="tag">Feasibility of industrial projects in Oman, step by step</div></div>""", unsafe_allow_html=True)
 
 with sb.expander("📂 Start or open a project", expanded=False):
     choice = st.radio("Start from", ["New blank project"] + [f"Example: {k}" for k in EXAMPLES], key="start_choice")
@@ -288,8 +391,17 @@ def nav_buttons():
 # ---------------------------------------------------------------------------
 # Header
 # ---------------------------------------------------------------------------
-st.title(inp.get("_title") or "Project")
-st.progress((idx + 1) / len(STEPS), text=f"Step {idx + 1} of {len(STEPS)}: {step.split('· ')[1]}")
+chips = [f"🏭 {inp.get('product') or 'Product not set'}", f"📍 {inp.get('location')}",
+         f"📦 {(inp.get('capacity_t_y') or 0):,.0f} t/y", f"💰 OMR {(inp.get('product_price_omr_t') or 0):,.0f}/t"]
+hero_bg = (f"background:linear-gradient(110deg, rgba(15,42,61,0.93) 0%, rgba(15,42,61,0.72) 45%, "
+           f"rgba(15,118,110,0.25) 100%), url('{photo_src(idx)}');")
+st.markdown(f"""<div class="hero" style="{hero_bg}"><div class="kicker">Jadwa Oman · Feasibility study</div>
+<div class="title">{inp.get('_title') or 'My project'}</div>{''.join(f'<span class="chip">{c}</span>' for c in chips)}</div>""",
+            unsafe_allow_html=True)
+dots = "".join(
+    f'<div class="st {"done" if i < idx else "now" if i == idx else ""}"><div class="dot">{"✓" if i < idx else i + 1}</div>'
+    f'<div class="lbl">{s_.split("· ")[1]}</div></div>' for i, s_ in enumerate(STEPS))
+st.markdown(f'<div class="stepper">{dots}</div>', unsafe_allow_html=True)
 
 db = get_db()
 L = st.session_state.db_loc
@@ -298,6 +410,9 @@ L = st.session_state.db_loc
 # Step 1: Project
 # ---------------------------------------------------------------------------
 if idx == 0:
+    figs = "".join(f'<figure><img src="{photo_src(i)}" loading="lazy" alt="{c}"><figcaption>{c}</figcaption></figure>'
+                   for i, (_, c, _) in enumerate(PHOTOS))
+    st.markdown(f'<div class="gallery">{figs}</div>', unsafe_allow_html=True)
     st.subheader("What will the plant make, and how much?")
     st.caption("Fields marked ★ are needed for a result. Hover over (?) for help and typical values.")
     c1, c2 = st.columns([3, 2])
@@ -412,7 +527,7 @@ elif idx == 1:
         loc_df = calc_locations(inp_json(), *frames_csv(), False)
         chart = loc_df.set_index("Location")[["NPV (OMR)"]] / 1e6
         st.caption("NPV in million OMR for your current inputs")
-        st.bar_chart(chart, horizontal=True, height=520)
+        st.bar_chart(chart, horizontal=True, height=520, color="#0f766e")
         best = loc_df.iloc[0]
         st.success(f"Highest NPV: **{best['Location']}** ({money(best['NPV (OMR)'])}). "
                    f"Your choice: **{inp['location']}** "
@@ -675,19 +790,70 @@ else:
 
     res, msp, sc = calc_main(inp_json(), *frames_csv())
     p = res["inputs"]
-    ok = res["NPV"] > 0
     irr_txt = pct(res["IRR"])
-    if ok:
-        st.markdown(f"""<div class="verdict-good">✅ <b>The project looks feasible.</b> It earns {money(res['NPV'])}
-        more than the {pct(p.discount_rate)} return the investor asks for (IRR {irr_txt}).
-        The product can be sold down to <b>OMR {msp:,.1f}/t</b> before the project stops paying off.</div>""",
+
+    # ---------------- Investor decision ----------------
+    st.markdown("## 🧑‍💼 Investor decision: will this project succeed?")
+    if "risks" not in st.session_state:
+        st.session_state.risks = I.risks_table()
+        st.session_state.hurdles = dict(I.DEFAULT_HURDLES)
+    H = st.session_state.hurdles
+    with st.expander("⚙️ Investor settings: minimum targets and uncertainty ranges"):
+        a_, b_, c_, d_, e_ = st.columns(5)
+        H["min_irr_pct"] = a_.number_input("Minimum IRR (%)", 0.0, 50.0,
+                                           float(H["min_irr_pct"] if H["min_irr_pct"] is not None else p.discount_rate * 100),
+                                           key="h_irr", help="Default = the discount rate")
+        H["max_payback_y"] = b_.number_input("Max payback (years)", 1.0, 40.0, float(H["max_payback_y"]), key="h_pb")
+        H["max_breakeven_pct"] = c_.number_input("Max break-even (% capacity)", 10.0, 100.0,
+                                                 float(H["max_breakeven_pct"]), key="h_be")
+        H["min_margin_pct"] = d_.number_input("Min price margin (%)", 0.0, 80.0, float(H["min_margin_pct"]), key="h_mg")
+        H["min_chance_pct"] = e_.number_input("Min chance of success (%)", 10.0, 100.0,
+                                              float(H["min_chance_pct"]), key="h_ch")
+        st.caption("How much each input could move (triangular distribution: low – base – high). "
+                   "Equipment cost is skewed upward because cost overruns are common.")
+        rk = st.data_editor(st.session_state.risks, hide_index=True, use_container_width=True, key="risk_editor",
+                            disabled=["Uncertain input"])
+        n_sim = st.select_slider("Number of simulations", [200, 300, 500, 1000], value=500, key="n_sim")
+    with st.spinner("Running the risk simulation…"):
+        mc, lim = calc_investor(inp_json(), *frames_csv(), rk.to_json(), int(st.session_state.get("n_sim", 500)))
+    D = I.decide(res, msp, mc, H)
+    icon = {"good": "✅", "warn": "⚠️", "bad": "❌"}[D["level"]]
+    st.markdown(f"""<div class="decision {D['level']}"><div class="k">Verdict for the investor</div>
+    <div class="v">{icon} {D['verdict']}</div>
+    {D['passed']} of {len(D['checks'])} investor checks passed · NPV {money(res['NPV'])} · IRR {irr_txt}</div>""",
+                unsafe_allow_html=True)
+    col_a, col_b, col_c = st.columns([1, 1.6, 1.3])
+    with col_a:
+        ch = D["chance"] * 100
+        colr = "#0f766e" if ch >= H["min_chance_pct"] else "#c8963e" if ch >= 50 else "#c0392b"
+        st.markdown(f"""<div class="chance"><div style="color:#6b7b86;font-weight:600">Chance of success</div>
+        <div class="big" style="color:{colr}">{ch:.0f}%</div>
+        <div style="color:#6b7b86;font-size:0.85rem">of {len(mc)} simulated futures make money (NPV &gt; 0)</div></div>""",
                     unsafe_allow_html=True)
-    else:
-        msp_txt = f"OMR {msp:,.1f}/t" if msp else "a much higher price"
-        st.markdown(f"""<div class="verdict-bad">❌ <b>The project does not pay off at these inputs.</b>
-        NPV is {money(res['NPV'])} (IRR {irr_txt}). The price would need to be at least <b>{msp_txt}</b>
-        (now OMR {p.product_price_omr_t:,.1f}/t). Try another location, a lower equipment cost or check the
-        sensitivity tab.</div>""", unsafe_allow_html=True)
+        st.write("")
+        st.markdown(f"**Range of NPV outcomes**  \n"
+                    f"Bad case (P10): **{money(D['p10'])}**  \n"
+                    f"Most likely (P50): **{money(D['p50'])}**  \n"
+                    f"Good case (P90): **{money(D['p90'])}**")
+    with col_b:
+        st.markdown("**Investor scorecard**")
+        rows = "".join(f'<div class="score-row"><span>{"✅" if ok_ else "❌"} {name}</span>'
+                       f'<span style="color:#6b7b86">{detail}</span></div>' for name, ok_, detail, _ in D["checks"])
+        st.markdown(rows, unsafe_allow_html=True)
+    with col_c:
+        st.markdown("**What must be true for the project to pay off**")
+        st.markdown(f"- Selling price stays above **OMR {msp:,.1f}/t** (now {p.product_price_omr_t:,.1f})"
+                    if msp else "- No selling price makes the project pay off")
+        if lim["max_pec"]:
+            st.markdown(f"- Equipment cost stays below **{money(lim['max_pec'])}** "
+                        f"(now {money(p.purchased_equipment_omr)}, {(lim['pec_factor']-1)*100:+.0f} % room)")
+        else:
+            st.markdown("- Even a much lower equipment cost does not make it pay off")
+        st.markdown(f"- The plant runs above **{lim['min_util']*100:.0f} %** of capacity (now {p.utilization*100:.0f} %)"
+                    if lim["min_util"] else "- Even at 100 % capacity the NPV stays negative")
+        if D["level"] != "good":
+            st.info("💡 To improve: check the location comparison, lower the equipment cost, "
+                    "or secure a long-term sales contract at a higher price.")
     st.write("")
     m = st.columns(6)
     m[0].metric("Total investment (TCI)", money(res["TCI"]))
@@ -698,10 +864,21 @@ else:
     m[4].metric("Payback", yrs(res["payback_simple"]))
     m[5].metric("Break-even", pct(res["breakeven_pct_capacity"]), help="Share of capacity needed to cover costs")
 
-    tabs = st.tabs(["📈 Money over time", "🧭 Flow diagram", "🎛️ Sensitivity", "📍 All locations",
+    st.markdown("### 📊 Details")
+    tabs = st.tabs(["🎲 Risk simulation", "📈 Money over time", "🧭 Flow diagram", "🎛️ Sensitivity", "📍 All locations",
                     "🌦️ Scenarios", "💬 Explanation", "⬇️ Download"])
 
     with tabs[0]:
+        st.caption("Each bar = how many of the simulated futures ended with that NPV. Bars right of 0 make money.")
+        cnt, edges = np.histogram(mc["NPV"] / 1e6, bins=30)
+        mids = [f"{(edges[i] + edges[i + 1]) / 2:,.0f}" for i in range(len(cnt))]
+        st.bar_chart(pd.DataFrame({"NPV (million OMR)": mids, "Simulations": cnt}).set_index("NPV (million OMR)"),
+                     color="#0f766e")
+        st.dataframe(pd.DataFrame({"Outcome": ["Bad case (P10)", "Most likely (P50)", "Good case (P90)", "Chance NPV > 0"],
+                                   "Value": [money(D["p10"]), money(D["p50"]), money(D["p90"]), f"{D['chance']*100:.0f} %"]}),
+                     hide_index=True)
+
+    with tabs[1]:
         cf = res["cashflow"]
         c1, c2 = st.columns(2)
         ycol = "Year" if "Year" in cf.columns else cf.columns[0]
@@ -716,7 +893,7 @@ else:
             st.markdown("**Yearly running cost (million OMR)**")
             o = {**res["opex_ss"]["variable"], **res["opex_ss"]["fixed"]}
             o = pd.Series({k: v / 1e6 for k, v in o.items() if v > 0}).sort_values()
-            st.bar_chart(o, horizontal=True)
+            st.bar_chart(o, horizontal=True, color="#c8963e")
         a, b = st.columns(2)
         a.markdown("**Investment breakdown**")
         a.dataframe(pd.DataFrame({"Item": list(res["capex"].keys()),
@@ -725,7 +902,7 @@ else:
         b.markdown("**Year-by-year cash flow**")
         b.dataframe(cf, hide_index=True, use_container_width=True, height=380)
 
-    with tabs[1]:
+    with tabs[2]:
         st.pyplot(charts.bfd_chart(p)); plt.close("all")
         if inp.get("_calc_mode") == "calc" and inp.get("_calc"):
             rc = P.apply_to_inputs(dict(inp), inp["_calc"])
@@ -736,7 +913,7 @@ else:
             c_.caption(f"Water: {rc['water']:,.2f} m³/t"); c_.dataframe(rc["wb"], hide_index=True,
                                                                          use_container_width=True)
 
-    with tabs[2]:
+    with tabs[3]:
         st.caption("Change one input at a time and see how the result moves. You choose what to test.")
         a, b, c = st.columns([1, 2, 1])
         metric = a.selectbox("Result to watch", list(E.SENSITIVITY_METRICS),
@@ -756,10 +933,10 @@ else:
         else:
             st.warning("Pick at least one input.")
 
-    with tabs[3]:
+    with tabs[4]:
         loc_df = calc_locations(inp_json(), *frames_csv(), True)
         st.caption("The same project calculated in every one of the 19 zones of Oman.")
-        st.bar_chart(loc_df.set_index("Location")[["NPV (OMR)"]] / 1e6, horizontal=True, height=560)
+        st.bar_chart(loc_df.set_index("Location")[["NPV (OMR)"]] / 1e6, horizontal=True, height=560, color="#0f766e")
         st.caption("NPV in million OMR")
         show = loc_df.copy()
         for c_ in ["Land rent (OMR/y)", "FCI (OMR)", "TCI (OMR)", "NPV (OMR)"]:
@@ -769,7 +946,7 @@ else:
         show = show.rename(columns={"MSP (OMR/t)": "LCOP (OMR/t)"})
         st.dataframe(show, hide_index=True, use_container_width=True)
 
-    with tabs[4]:
+    with tabs[5]:
         st.caption("Optimistic: price +10 %, equipment −10 %, feeds/energy −10 %. "
                    "Pessimistic: price −10 %, equipment +15 %, feeds/energy +10 %.")
         rows = [{"Scenario": k, "NPV": money(v["NPV"]), "IRR": pct(v["IRR"]),
@@ -779,7 +956,7 @@ else:
 
     loc_all = calc_locations(inp_json(), *frames_csv(), True)
     summary = ai.results_summary(res, loc_all, None, sc, msp)
-    with tabs[5]:
+    with tabs[6]:
         key = ""
         try:
             key = st.secrets.get("GEMINI_API_KEY", "")
@@ -796,7 +973,7 @@ else:
         if not key:
             st.caption("Offline explanation (no AI key set). Add GEMINI_API_KEY in the app secrets for AI text.")
 
-    with tabs[6]:
+    with tabs[7]:
         a, b, c = st.columns(3)
         a.download_button("💾 Project inputs (.json)", json.dumps(inp, indent=2, default=str), "project.json",
                           use_container_width=True)
@@ -815,3 +992,5 @@ else:
             st.dataframe(st.session_state.db_src, hide_index=True, use_container_width=True)
 
 nav_buttons()
+st.markdown('<div class="credit">Photos: ' + " · ".join(f"{c} — {cr}" for _, c, cr in PHOTOS) + '</div>',
+            unsafe_allow_html=True)
