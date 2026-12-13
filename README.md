@@ -3,7 +3,7 @@
 A step-by-step techno-economic feasibility tool for any industrial project in Oman (Streamlit).
 
 **Steps:** 1 Project → 2 Location (19 zones: SEZAD Duqm, Al Dhahirah, Al Rawdah, Khazaen, Sohar / Salalah / Al Mazunah /
-Muscat Airport free zones, 10 Madayn industrial cities, mainland) → 3 Materials & utilities (natural gas and/or LPG,
+Muscat Airport free zones, 10 Madayn industrial cities, mainland) → 3 Materials & utilities (electricity and water calculated from the equipment and cooling duty; natural gas and/or LPG,
 live block flow diagram) → 4 Costs & money (six-tenths PEC estimator) → 5 Results (NPV, IRR, LCOP, payback,
 break-even, user-controlled sensitivity, all-location comparison, scenarios, PDF report).
 

@@ -14,6 +14,7 @@ import streamlit as st
 import ai_assistant as ai
 import charts
 import engine as E
+import process_calc as P
 import report
 from help_text import HELP
 
@@ -53,7 +54,8 @@ div[data-testid="stMetric"] {background:#f5f8fb;border:1px solid #dde6ee;border-
 def blank_project():
     d = E.inputs_to_dict(E.ProjectInputs())
     d.update(_title="My new project", _notes="", product="", capacity_t_y=0.0, purchased_equipment_omr=0.0,
-             product_price_omr_t=0.0, omani_staff=0, expat_staff=0, location="Duqm (SEZAD)")
+             product_price_omr_t=0.0, omani_staff=0, expat_staff=0, location="Duqm (SEZAD)",
+             _calc_mode="calc", _calc=P.preset("Custom (my own equipment)"))
     return d
 
 
@@ -62,6 +64,7 @@ def clean(d):
     base.update(d)
     base["location"] = OLD_NAMES.get(base.get("location"), base.get("location"))
     base.setdefault("_title", base.get("product") or "Project")
+    base.setdefault("_calc_mode", "manual" if "_calc" not in d else "calc")
     return base
 
 
@@ -251,6 +254,23 @@ sb.download_button("💾 Save my project (.json)", json.dumps(inp, indent=2, def
 sb.caption("Saved files can be opened again from **Start or open a project**.")
 
 
+def raw_materials_editor():
+        st.markdown("**🧪 Raw materials (per tonne of product)**")
+        rm = stable_df("rm", lambda: pd.DataFrame(inp.get("raw_materials") or [],
+                       columns=["name", "qty_per_t", "unit", "price_omr_per_unit", "imported"]))
+        rm = st.data_editor(rm, num_rows="dynamic", use_container_width=True, key=K("rm"), column_config={
+            "name": st.column_config.TextColumn("Material"),
+            "qty_per_t": st.column_config.NumberColumn("Qty per t product", min_value=0.0, format="%.4f"),
+            "unit": st.column_config.TextColumn("Unit (t, m³, kg…)"),
+            "price_omr_per_unit": st.column_config.NumberColumn("Price (OMR/unit)", min_value=0.0, format="%.3f"),
+            "imported": st.column_config.CheckboxColumn("Imported?")})
+        inp["raw_materials"] = [
+            {"name": str(r["name"] or ""), "qty_per_t": float(r["qty_per_t"] or 0), "unit": str(r["unit"] or "t"),
+             "price_omr_per_unit": float(r["price_omr_per_unit"] or 0), "imported": bool(r["imported"])}
+            for _, r in rm.fillna({"qty_per_t": 0, "price_omr_per_unit": 0, "imported": False}).iterrows()
+            if str(r["name"] or "").strip() or (r["qty_per_t"] or 0) > 0]
+
+
 def go(i):
     st.session_state.step_radio = STEPS[i]
 
@@ -405,52 +425,133 @@ elif idx == 1:
 # ---------------------------------------------------------------------------
 elif idx == 2:
     st.subheader("What goes in, and what comes out?")
-    st.caption("All quantities are **per tonne of main product**. Take them from your mass and energy balance.")
-    c1, c2 = st.columns([1, 1])
+    mode = st.radio("How should electricity and water be found?",
+                    ["🧮 Calculate them from the process (recommended)", "✍️ I already know them (enter directly)"],
+                    index=0 if inp.get("_calc_mode", "calc") == "calc" else 1, key=K("mode"), horizontal=True)
+    inp["_calc_mode"] = "calc" if mode.startswith("🧮") else "manual"
+    cap_ok = (inp.get("capacity_t_y") or 0) > 0
+    if inp["_calc_mode"] == "calc" and not cap_ok:
+        st.warning("Enter the plant capacity in step 1 first: all flows are calculated from it.")
+
+    if inp["_calc_mode"] == "calc":
+        if "_calc" not in inp or not inp["_calc"]:
+            inp["_calc"] = P.preset(list(P.PRESETS)[0])
+        calc = inp["_calc"]
+        cv = st.session_state.setdefault("calc_ver", 0)
+
+        def load_preset():
+            inp["_calc"] = P.preset(st.session_state["preset_pick"])
+            st.session_state.calc_ver += 1
+
+        st.markdown("### 1️⃣ Raw materials (you enter them)")
+        st.caption(HELP["rm"] + " The site does not calculate them; their flows are only used below to find the "
+                   "compressor and pump power. If a material in 'Flow of' is not in this table, type the flow by hand.")
+        raw_materials_editor()
+
+        st.markdown("### ⚙️ Typical process to start from (optional)")
+        a_, b_ = st.columns([3, 1])
+        names = list(P.PRESETS)
+        a_.selectbox("Fill the equipment lists with a typical process", names,
+                     index=names.index(calc.get("preset")) if calc.get("preset") in names else len(names) - 1,
+                     key="preset_pick", help="Loads typical compressors, pumps, electrolyser and heat of reaction. "
+                                             "Your raw materials are not changed.")
+        b_.write(""); b_.write("")
+        b_.button("Load", on_click=load_preset, use_container_width=True)
+
+        st.markdown("### 2️⃣ Electricity from the equipment")
+        opts = P.flow_options(inp.get("raw_materials"))
+        st.caption("Pick where each flow comes from (a reactant, the product or all feeds) so it is calculated, "
+                   "or choose 'Manual' and type the flow.")
+        t1, t2, t3 = st.tabs(["🌀 Compressors", "💧 Pumps", "🔌 Electrolysers & other loads"])
+        with t1:
+            cdf = stable_df(f"co{cv}", lambda: pd.DataFrame(calc["compressors"], columns=[
+                "name", "flow_from", "flow_kg_h", "p_in_bar", "p_out_bar", "t_in_c", "gas_mw", "k", "stages", "eff_pct"]))
+            cdf = st.data_editor(cdf, num_rows="dynamic", use_container_width=True, key=K(f"co{cv}"), column_config={
+                "name": "Compressor", "flow_from": st.column_config.SelectboxColumn("Flow of", options=opts),
+                "flow_kg_h": st.column_config.NumberColumn("Flow kg/h (if Manual)"),
+                "p_in_bar": st.column_config.NumberColumn("P in (bar)"), "p_out_bar": st.column_config.NumberColumn("P out (bar)"),
+                "t_in_c": st.column_config.NumberColumn("T in (°C)"),
+                "gas_mw": st.column_config.NumberColumn("Gas MW", help="Empty = MW of the selected reactant"),
+                "k": st.column_config.NumberColumn("k = Cp/Cv"), "stages": st.column_config.NumberColumn("Stages", step=1),
+                "eff_pct": st.column_config.NumberColumn("Efficiency (%)")})
+            calc["compressors"] = [r for r in cdf.to_dict("records") if str(r.get("name") or "").strip()]
+            st.latex(r"W = N\,\dot m\,\frac{k}{k-1}\,\frac{R\,T_1}{MW}\left[\left(\frac{P_2}{P_1}\right)^{\frac{k-1}{N k}}-1\right]\Big/\eta")
+        with t2:
+            pdf_ = stable_df(f"pu{cv}", lambda: pd.DataFrame(calc["pumps"], columns=[
+                "name", "flow_from", "flow_kg_h", "p_in_bar", "p_out_bar", "rho", "eff_pct"]))
+            pdf_ = st.data_editor(pdf_, num_rows="dynamic", use_container_width=True, key=K(f"pu{cv}"), column_config={
+                "name": "Pump", "flow_from": st.column_config.SelectboxColumn("Flow of", options=opts),
+                "flow_kg_h": st.column_config.NumberColumn("Flow kg/h (if Manual)"),
+                "p_in_bar": st.column_config.NumberColumn("P in (bar)"), "p_out_bar": st.column_config.NumberColumn("P out (bar)"),
+                "rho": st.column_config.NumberColumn("Density (kg/m³)"), "eff_pct": st.column_config.NumberColumn("Efficiency (%)")})
+            calc["pumps"] = [r for r in pdf_.to_dict("records") if str(r.get("name") or "").strip()]
+            st.latex(r"W = \frac{\dot m\,\Delta P}{\rho\,\eta}")
+        with t3:
+            ldf = stable_df(f"lo{cv}", lambda: pd.DataFrame(calc["loads"], columns=[
+                "name", "kind", "flow_from", "flow_kg_h", "value", "water_kg_per_kg", "cool_pct"]))
+            ldf = st.data_editor(ldf, num_rows="dynamic", use_container_width=True, key=K(f"lo{cv}"), column_config={
+                "name": "Equipment", "kind": st.column_config.SelectboxColumn("Type", options=P.LOAD_KINDS),
+                "flow_from": st.column_config.SelectboxColumn("Flow of", options=opts),
+                "flow_kg_h": st.column_config.NumberColumn("Flow kg/h (if Manual)"),
+                "value": st.column_config.NumberColumn("kWh per kg  or  kW",
+                                                       help="Electrolyser: about 50–55 kWh per kg H₂"),
+                "water_kg_per_kg": st.column_config.NumberColumn("Water (kg per kg of flow)",
+                                                                 help="Electrolyser: 8.94 kg water per kg H₂ (stoichiometry)"),
+                "cool_pct": st.column_config.NumberColumn("Lost as heat (%)",
+                                                          help="Share of the power that goes to cooling water. "
+                                                               "Electrolyser: about 24 % (52 kWh/kg vs 39.4 kWh/kg HHV)")})
+            calc["loads"] = [r for r in ldf.to_dict("records") if str(r.get("name") or "").strip()]
+        calc["bop_pct"] = st.number_input("Balance of plant (% added for lighting, controls, fans…)", 0.0, 50.0,
+                                          float(calc.get("bop_pct", 10.0)), key=K(f"bop{cv}"))
+        res_calc = P.apply_to_inputs(inp, calc)
+        el = res_calc["el"]
+        a_, b_ = st.columns([3, 1])
+        a_.dataframe(el.style.format({"Flow (kg/h)": "{:,.0f}", "Power (kW)": "{:,.0f}", "kWh per t product": "{:,.1f}"}),
+                     hide_index=True, use_container_width=True)
+        b_.metric("Total power", f"{res_calc['total_kw']/1000:,.2f} MW")
+        b_.metric("Electricity per tonne", f"{res_calc['kwh_t']:,.0f} kWh/t")
+
+        st.markdown("### 3️⃣ Water")
+        a_, b_ = st.columns(2)
+        calc["prod_mw"] = st.number_input("Product molar mass MW (g/mol) – used for the heat of reaction", 0.1,
+                                          value=float(calc.get("prod_mw", 100.0)), key=K(f"pmw{cv}"))
+        calc["coc"] = a_.number_input("Cooling tower cycles of concentration", 1.5, 10.0, float(calc.get("coc", 4.0)),
+                                      key=K(f"coc{cv}"), help="Typical 3–6. Make-up = evaporation × CoC/(CoC−1).")
+        calc["dh_kj_mol"] = b_.number_input("Heat of reaction ΔH (kJ per mol of product, negative = releases heat)",
+                                            value=float(calc.get("dh_kj_mol", 0.0)), key=K(f"dh{cv}"))
+        calc["water_extra_m3_t"] = st.number_input("Other water use (washing, steam losses), m³/t", 0.0,
+                                                   value=float(calc.get("water_extra_m3_t", 0.0)), key=K(f"wx{cv}"))
+        res_calc = P.apply_to_inputs(inp, calc)
+        a_, b_ = st.columns([3, 1])
+        a_.dataframe(res_calc["wb"].style.format({"m³ per t product": "{:.3f}"}), hide_index=True,
+                     use_container_width=True)
+        b_.metric("Water per tonne", f"{res_calc['water']:,.2f} m³/t")
+        b_.metric("Heat to cooling water", f"{res_calc['q_kw']/1000:,.1f} MW")
+        st.latex(r"Q = (-\Delta H)\,\dot n_p + W_{comp} + W_{pump} + \sum f_{heat} W_{load};\quad "
+                 r"E = \frac{Q}{2400\ \mathrm{kJ/kg}};\quad \text{make-up} = E\,\frac{CoC}{CoC-1}")
+        st.info(f"✅ Calculated and used in the economics: "
+                f"**{inp['electricity_kwh_per_t']:,.0f} kWh/t** electricity, **{inp['water_m3_per_t']:,.2f} m³/t** water.")
+    else:
+        c1, c2 = st.columns(2)
+        with c1:
+            raw_materials_editor()
+        with c2:
+            st.markdown("**⚡ Electricity and water (per tonne of product)**")
+            num("Electricity (kWh/t)", "electricity_kwh_per_t", fmt="%.1f", help_key="elec")
+            num("Water (m³/t)", "water_m3_per_t", fmt="%.2f", help_key="water")
+
+    st.markdown("### 💲 Prices, fuel and other costs")
+    c1, c2 = st.columns(2)
     with c1:
-        st.markdown("**🧪 Raw materials (feeds)**")
-        st.caption(HELP["rm"])
-        rm = stable_df("rm", lambda: pd.DataFrame(inp.get("raw_materials") or [],
-                       columns=["name", "qty_per_t", "unit", "price_omr_per_unit", "imported"]))
-        rm = st.data_editor(rm, num_rows="dynamic", use_container_width=True, key=K("rm"), column_config={
-            "name": st.column_config.TextColumn("Material"),
-            "qty_per_t": st.column_config.NumberColumn("Qty per t product", min_value=0.0, format="%.4f"),
-            "unit": st.column_config.TextColumn("Unit (t, m³, kg…)"),
-            "price_omr_per_unit": st.column_config.NumberColumn("Price (OMR/unit)", min_value=0.0, format="%.3f"),
-            "imported": st.column_config.CheckboxColumn("Imported?")})
-        inp["raw_materials"] = [
-            {"name": str(r["name"] or ""), "qty_per_t": float(r["qty_per_t"] or 0), "unit": str(r["unit"] or "t"),
-             "price_omr_per_unit": float(r["price_omr_per_unit"] or 0), "imported": bool(r["imported"])}
-            for _, r in rm.fillna({"qty_per_t": 0, "price_omr_per_unit": 0, "imported": False}).iterrows()
-            if str(r["name"] or "").strip() or (r["qty_per_t"] or 0) > 0]
-
-        st.markdown("**♻️ By-products sold**")
-        bp = stable_df("bp", lambda: pd.DataFrame(inp.get("byproducts") or [],
-                       columns=["name", "qty_per_t", "unit", "price_omr_per_unit"]))
-        bp = st.data_editor(bp, num_rows="dynamic", use_container_width=True, key=K("bp"), column_config={
-            "name": st.column_config.TextColumn("By-product"),
-            "qty_per_t": st.column_config.NumberColumn("Qty per t product", min_value=0.0, format="%.4f"),
-            "unit": st.column_config.TextColumn("Unit"),
-            "price_omr_per_unit": st.column_config.NumberColumn("Price (OMR/unit)", min_value=0.0, format="%.3f")})
-        inp["byproducts"] = [
-            {"name": str(r["name"] or ""), "qty_per_t": float(r["qty_per_t"] or 0), "unit": str(r["unit"] or "t"),
-             "price_omr_per_unit": float(r["price_omr_per_unit"] or 0)}
-            for _, r in bp.fillna({"qty_per_t": 0, "price_omr_per_unit": 0}).iterrows()
-            if str(r["name"] or "").strip() or (r["qty_per_t"] or 0) > 0]
-
+        opt_price("Electricity price OMR/kWh", "electricity_price_omr_kwh", db.nat("electricity_tariff"), "elecp")
+        opt_price("Water price OMR/m³", "water_price_omr_m3", db.nat("water_tariff"), "waterp", fmt="%.3f")
+        a, b = st.columns(2)
+        num("Other variable (OMR/t)", "other_variable_omr_per_t", fmt="%.2f", help_key="othv", col=a)
+        num("Transport to customer (OMR/t)", "logistics_omr_per_t", fmt="%.2f", help_key="logi", col=b)
     with c2:
-        st.markdown("**⚡ Utilities**")
-        a, b = st.columns(2)
-        num("Electricity (kWh/t)", "electricity_kwh_per_t", fmt="%.1f", help_key="elec", col=a)
-        opt_price("Price OMR/kWh", "electricity_price_omr_kwh", db.nat("electricity_tariff"), "elecp", col=b)
-        a, b = st.columns(2)
-        num("Water (m³/t)", "water_m3_per_t", fmt="%.2f", help_key="water", col=a)
-        opt_price("Price OMR/m³", "water_price_omr_m3", db.nat("water_tariff"), "waterp", col=b, fmt="%.3f")
-
-        st.markdown("**🔥 Fuel / gas feed**")
         g, l_ = (inp.get("gas_mmbtu_per_t") or 0) > 0, (inp.get("lpg_t_per_t") or 0) > 0
         default = 2 if (g and l_) else 1 if l_ else 0 if g else 3
-        fuel = st.radio("Which fuel does the plant use?", FUELS, index=default, key=K("fuel"), horizontal=True)
+        fuel = st.radio("🔥 Which fuel does the plant use?", FUELS, index=default, key=K("fuel"), horizontal=True)
         if fuel in (FUELS[0], FUELS[2]):
             a, b = st.columns(2)
             num("Natural gas (MMBtu/t)", "gas_mmbtu_per_t", fmt="%.2f", help_key="gas", col=a)
@@ -461,17 +562,26 @@ elif idx == 2:
             a, b = st.columns(2)
             num("LPG (t LPG per t product)", "lpg_t_per_t", fmt="%.4f", help_key="lpg", col=a)
             opt_price("LPG price USD/t", "lpg_price_usd_t", db.nat("lpg_price"), "lpgp", col=b, fmt="%.1f")
-            st.caption("1 t of LPG ≈ 46 GJ ≈ 43.6 MMBtu (use this to convert a gas duty to LPG).")
+            st.caption("1 t of LPG ≈ 46 GJ ≈ 43.6 MMBtu.")
         else:
             inp["lpg_t_per_t"] = 0.0
 
-        st.markdown("**🚚 Other costs per tonne**")
-        a, b = st.columns(2)
-        num("Other variable (OMR/t)", "other_variable_omr_per_t", fmt="%.2f", help_key="othv", col=a)
-        num("Transport to customer (OMR/t)", "logistics_omr_per_t", fmt="%.2f", help_key="logi", col=b)
+    st.markdown("**♻️ By-products sold**")
+    bp = stable_df("bp", lambda: pd.DataFrame(inp.get("byproducts") or [],
+                   columns=["name", "qty_per_t", "unit", "price_omr_per_unit"]))
+    bp = st.data_editor(bp, num_rows="dynamic", use_container_width=True, key=K("bp"), column_config={
+        "name": st.column_config.TextColumn("By-product"),
+        "qty_per_t": st.column_config.NumberColumn("Qty per t product", min_value=0.0, format="%.4f"),
+        "unit": st.column_config.TextColumn("Unit"),
+        "price_omr_per_unit": st.column_config.NumberColumn("Price (OMR/unit)", min_value=0.0, format="%.3f")})
+    inp["byproducts"] = [
+        {"name": str(r["name"] or ""), "qty_per_t": float(r["qty_per_t"] or 0), "unit": str(r["unit"] or "t"),
+         "price_omr_per_unit": float(r["price_omr_per_unit"] or 0)}
+        for _, r in bp.fillna({"qty_per_t": 0, "price_omr_per_unit": 0}).iterrows()
+        if str(r["name"] or "").strip() or (r["qty_per_t"] or 0) > 0]
 
     st.markdown("#### 🧭 Block flow diagram (updates as you type)")
-    if (inp.get("capacity_t_y") or 0) > 0:
+    if cap_ok:
         st.pyplot(charts.bfd_chart(E.inputs_from_dict(inp)))
         plt.close("all")
     else:
@@ -617,6 +727,14 @@ else:
 
     with tabs[1]:
         st.pyplot(charts.bfd_chart(p)); plt.close("all")
+        if inp.get("_calc_mode") == "calc" and inp.get("_calc"):
+            rc = P.apply_to_inputs(dict(inp), inp["_calc"])
+            st.markdown("**How electricity and water were calculated**")
+            b_, c_ = st.columns(2)
+            b_.caption(f"Electricity: {rc['kwh_t']:,.0f} kWh/t"); b_.dataframe(rc["el"][["Equipment", "Power (kW)"]],
+                                                                             hide_index=True, use_container_width=True)
+            c_.caption(f"Water: {rc['water']:,.2f} m³/t"); c_.dataframe(rc["wb"], hide_index=True,
+                                                                         use_container_width=True)
 
     with tabs[2]:
         st.caption("Change one input at a time and see how the result moves. You choose what to test.")
